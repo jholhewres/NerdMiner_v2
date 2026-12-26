@@ -262,6 +262,13 @@ void tDisplay_SetupScreen(void)
   tft.pushImage(0, 0, setupModeWidth, setupModeHeight, setupModeScreen);
 }
 
+void tDisplay_StatusMessage(const char *message)
+{
+  tft.fillRect(0, 0, setupModeWidth, 18, TFT_RED);
+  tft.setTextColor(TFT_WHITE);
+  tft.drawString(message, 6, 1, FONT2);
+}
+
 void tDisplay_AnimateCurrentScreen(unsigned long frame)
 {
 }

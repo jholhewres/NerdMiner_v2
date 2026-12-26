@@ -1,5 +1,9 @@
 #include "display.h"
 
+#ifdef T_DISPLAY
+void tDisplay_StatusMessage(const char *message);
+#endif
+
 #ifdef NO_DISPLAY
 DisplayDriver *currentDisplayDriver = &noDisplayDriver;
 #endif
@@ -97,6 +101,14 @@ void drawLoadingScreen()
 void drawSetupScreen()
 {
   currentDisplayDriver->setupScreen();
+}
+
+// Draw a short message over the current screen (only on displays that support it)
+void drawStatusMessage(const char *message)
+{
+#ifdef T_DISPLAY
+  tDisplay_StatusMessage(message);
+#endif
 }
 
 // Reset the current cyclic screen to the first one

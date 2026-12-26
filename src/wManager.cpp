@@ -15,6 +15,8 @@
 #include "drivers/storage/storage.h"
 #include "mining.h"
 #include "timeconst.h"
+#include "serialConfig.h"
+#include "wifiStatus.h"
 
 #include <ArduinoJson.h>
 #include <esp_flash.h>
@@ -112,6 +114,7 @@ void configModeCallback(WiFiManager* myWiFiManager)
 {
     Serial.println("Entered Configuration Mode");
     drawSetupScreen();
+    setPortalOpen(true);
     Serial.print("Config SSID: ");
     Serial.println(myWiFiManager->getConfigPortalSSID());
 
@@ -160,6 +163,7 @@ void init_WifiManager()
 #endif
     // Explicitly set WiFi mode
     WiFi.mode(WIFI_STA);
+    initWifiStatus();
 
     if (!nvMem.loadConfig(&Settings))
     {
@@ -178,6 +182,8 @@ void init_WifiManager()
     
     // Free the memory from SDCard class 
     SDCrd.terminate();
+
+    startSerialConfig();
     
     // Reset settings (only for development)
     //wm.resetSettings();
@@ -327,6 +333,8 @@ void init_WifiManager()
         } 
     }
     
+    setPortalOpen(false);
+
     //Conectado a la red Wifi
     if (WiFi.status() == WL_CONNECTED) {
         //tft.pushImage(0, 0, MinerWidth, MinerHeight, MinerScreen);

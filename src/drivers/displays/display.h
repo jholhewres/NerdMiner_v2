@@ -12,6 +12,7 @@ void switchToNextScreen();
 void resetToFirstScreen();
 void drawLoadingScreen();
 void drawSetupScreen();
+void drawStatusMessage(const char *message);
 void drawCurrentScreen(unsigned long mElapsed);
 void animateCurrentScreen(unsigned long frame);
 void doLedStuff(unsigned long frame);
