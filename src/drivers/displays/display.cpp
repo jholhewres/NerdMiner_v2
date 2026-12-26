@@ -2,6 +2,7 @@
 
 #ifdef T_DISPLAY
 void tDisplay_StatusMessage(const char *message);
+void tDisplay_ConnectionStatus(const char *status);
 #endif
 
 #ifdef NO_DISPLAY
@@ -111,6 +112,21 @@ void drawStatusMessage(const char *message)
 #endif
 }
 
+// Update the connection status on the loading screen
+void drawConnectionStatus(const char *status)
+{
+#ifdef T_DISPLAY
+  tDisplay_ConnectionStatus(status);
+#endif
+}
+
+static int lastDrawnScreen = -1;
+
+bool isScreenNew()
+{
+  return lastDrawnScreen != currentDisplayDriver->current_cyclic_screen;
+}
+
 // Reset the current cyclic screen to the first one
 void resetToFirstScreen()
 {
@@ -126,7 +142,10 @@ void switchToNextScreen()
 // Draw the current cyclic screen
 void drawCurrentScreen(unsigned long mElapsed)
 {
-  currentDisplayDriver->cyclic_screens[currentDisplayDriver->current_cyclic_screen](mElapsed);
+  // The buttons may change the screen while this one is being drawn
+  const int screen = currentDisplayDriver->current_cyclic_screen;
+  currentDisplayDriver->cyclic_screens[screen](mElapsed);
+  lastDrawnScreen = screen;
 }
 
 // Animate the current cyclic screen

@@ -80,6 +80,22 @@ typedef struct {
 }mining_data;
 
 typedef struct {
+  String hashRate;      // KH/s, no decimals
+  String totalKHashes;
+  String bestDiff;
+  String uptime;        // since power on
+  String currentTime;   // HH:MM, or --:-- before the first NTP answer
+  int temperature;      // chip, in Celsius
+  uint32_t accepted;
+  uint32_t rejected;
+  uint32_t blocks;
+  bool wifiConnected;
+  int wifiRssi;
+  bool poolConnected;
+  float shareProgress;  // see getShareProgress()
+}summary_data;
+
+typedef struct {
   String completedShares;
   String totalKHashes;
   String currentHashRate;
@@ -126,6 +142,14 @@ typedef struct{
 void setup_monitor(void);
 
 mining_data getMiningData(unsigned long mElapsed);
+summary_data getSummaryData(unsigned long mElapsed);
+
+uint32_t getAcceptedShares(void);
+bool isPoolOnline(void);
+
+// Hashes done since the last accepted share over the hashes a share takes on
+// average. It says nothing about finding a block and may go past 1.
+float getShareProgress(void);
 clock_data getClockData(unsigned long mElapsed);
 coin_data getCoinData(unsigned long mElapsed);
 pool_data getPoolData(void);

@@ -10,6 +10,8 @@
 #include "monitor.h"
 #include "OpenFontRender.h"
 #include "rotation.h"
+#include "display.h"
+#include "tDisplaySummary.h"
 
 #define WIDTH 340
 #define HEIGHT 170
@@ -38,6 +40,11 @@ void tDisplay_Init(void)
   render.setDrawer(background);  // Link drawing object to background instance (so font will be rendered on background)
   render.setLineSpaceRatio(0.9); // Espaciado entre texto
 
+  summaryInit(tft, background);
+#ifdef SCREEN_DUMP
+  dumpScreens();
+#endif
+
   // Load the font and check it can be read OK
   // if (render.loadFont(NotoSans_Bold, sizeof(NotoSans_Bold))) {
   if (render.loadFont(DigitalNumbers, sizeof(DigitalNumbers)))
@@ -57,6 +64,11 @@ void tDisplay_AlternateScreenState(void)
 void tDisplay_AlternateRotation(void)
 {
   tft.setRotation( flipRotation(tft.getRotation()) );
+}
+
+void tDisplay_SummaryScreen(unsigned long mElapsed)
+{
+  summaryDraw(mElapsed, isScreenNew());
 }
 
 void tDisplay_MinerScreen(unsigned long mElapsed)
@@ -252,14 +264,17 @@ void tDisplay_BTCprice(unsigned long mElapsed)
 void tDisplay_LoadingScreen(void)
 {
   tft.fillScreen(TFT_BLACK);
-  tft.pushImage(0, 0, initWidth, initHeight, initScreen);
-  tft.setTextColor(TFT_BLACK);
-  tft.drawString(CURRENT_VERSION, 24, 147, FONT2);
+  startupDraw("Iniciando");
 }
 
 void tDisplay_SetupScreen(void)
 {
   tft.pushImage(0, 0, setupModeWidth, setupModeHeight, setupModeScreen);
+}
+
+void tDisplay_ConnectionStatus(const char *status)
+{
+  startupDraw(status);
 }
 
 void tDisplay_StatusMessage(const char *message)
@@ -271,13 +286,15 @@ void tDisplay_StatusMessage(const char *message)
 
 void tDisplay_AnimateCurrentScreen(unsigned long frame)
 {
+  if (currentDisplayDriver->current_cyclic_screen == 0 && !isScreenNew())
+    summaryAnimate(frame);
 }
 
 void tDisplay_DoLedStuff(unsigned long frame)
 {
 }
 
-CyclicScreenFunction tDisplayCyclicScreens[] = {tDisplay_MinerScreen, tDisplay_ClockScreen, tDisplay_GlobalHashScreen, tDisplay_BTCprice};
+CyclicScreenFunction tDisplayCyclicScreens[] = {tDisplay_SummaryScreen, tDisplay_MinerScreen, tDisplay_ClockScreen, tDisplay_GlobalHashScreen, tDisplay_BTCprice};
 
 DisplayDriver tDisplayDriver = {
     tDisplay_Init,

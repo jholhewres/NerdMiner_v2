@@ -21,6 +21,11 @@ extern uint64_t upTime;
 extern uint32_t shares; // increase if blockhash has 32 bits of zeroes
 extern uint32_t valids; // increased if blockhash <= targethalfshares
 
+extern volatile uint32_t accepted_shares;
+extern volatile uint32_t rejected_shares;
+extern volatile uint64_t share_start_hashes;
+extern volatile double pool_difficulty;
+
 extern double best_diff; // track best diff
 
 extern monitor_data mMonitor;
@@ -225,9 +230,15 @@ void getTime(unsigned long* currentHours, unsigned long* currentMinutes, unsigne
   
   //Check if need an NTP call to check current time
   if((mTriggerUpdate == 0) || (millis() - mTriggerUpdate > UPDATE_PERIOD_h * 60 * 60 * 1000)){ //60 sec. * 60 min * 1000ms
-    if(WiFi.status() == WL_CONNECTED) {
-        if(timeClient.update()) mTriggerUpdate = millis(); //NTP call to get current time
-        initialTime = timeClient.getEpochTime(); // Guarda la hora inicial (en segundos desde 1970)
+    // A failed request blocks for a second, so do not retry on every refresh
+    static unsigned long lastAttempt = 0;
+    const bool due = lastAttempt == 0 || millis() - lastAttempt > 15000;
+    if(due && WiFi.status() == WL_CONNECTED) {
+        lastAttempt = millis();
+        if(timeClient.forceUpdate()) { //NTP call to get current time
+            mTriggerUpdate = millis();
+            initialTime = timeClient.getEpochTime(); // Guarda la hora inicial (en segundos desde 1970)
+        }
         Serial.print("TimeClient NTPupdateTime ");
     }
   }
@@ -362,6 +373,60 @@ mining_data getMiningData(unsigned long mElapsed)
   data.valids = valids;
   data.temp = String(temperatureRead(), 0);
   data.currentTime = getTime();
+
+  return data;
+}
+
+uint32_t getAcceptedShares(void)
+{
+  return accepted_shares;
+}
+
+bool isPoolOnline(void)
+{
+  return WiFi.status() == WL_CONNECTED && isPoolConnected();
+}
+
+float getShareProgress(void)
+{
+  const uint64_t done = (uint64_t)Mhashes * 1000000ULL + hashes;
+  const uint64_t start = share_start_hashes;
+  const double expected = pool_difficulty * 4294967296.0;
+  if (done <= start || expected <= 0.0) return 0.0f;
+  return (float)((double)(done - start) / expected);
+}
+
+summary_data getSummaryData(unsigned long mElapsed)
+{
+  summary_data data;
+
+  char best_diff_string[16] = {0};
+  if (best_diff < 1000.0)
+    snprintf(best_diff_string, sizeof(best_diff_string), best_diff < 10.0 ? "%.3f" : "%.0f", best_diff);
+  else
+    suffix_string(best_diff, best_diff_string, 16, 0);
+
+  uint32_t minutes = esp_timer_get_time() / 60000000ULL;
+  char uptime[20];
+  if (minutes < 1440)
+    snprintf(uptime, sizeof(uptime), "%02u:%02u", minutes / 60, minutes % 60);
+  else
+    snprintf(uptime, sizeof(uptime), "%ud %02uh", minutes / 1440, minutes / 60 % 24);
+
+  data.hashRate = String((int)(getCurrentHashRate(mElapsed).toFloat() + 0.5));
+  data.totalKHashes = totalKHashes;
+  data.bestDiff = best_diff_string;
+  data.uptime = uptime;
+  data.accepted = accepted_shares;
+  data.rejected = rejected_shares;
+  data.blocks = valids;
+  const String now = getTime();
+  data.currentTime = mTriggerUpdate == 0 ? String("--:--") : now;
+  data.temperature = (int)(temperatureRead() + 0.5f);
+  data.wifiConnected = WiFi.status() == WL_CONNECTED;
+  data.wifiRssi = data.wifiConnected ? WiFi.RSSI() : 0;
+  data.poolConnected = isPoolOnline();
+  data.shareProgress = getShareProgress();
 
   return data;
 }

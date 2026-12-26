@@ -303,6 +303,7 @@ void init_WifiManager()
     {
         //Tratamos de conectar con la configuración inicial ya almacenada
         mMonitor.NerdStatus = NM_Connecting;
+        drawConnectionStatus("Conectando ao Wi-Fi");
         // disable captive portal redirection
         wm.setCaptivePortalEnable(true); 
         wm.setConfigPortalBlocking(true);
@@ -340,6 +341,7 @@ void init_WifiManager()
         //tft.pushImage(0, 0, MinerWidth, MinerHeight, MinerScreen);
         Serial.println("");
         Serial.println("WiFi connected");
+        drawConnectionStatus("Wi-Fi conectado");
         Serial.print("IP address: ");
         Serial.println(WiFi.localIP());
 

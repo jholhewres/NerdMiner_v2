@@ -54,6 +54,8 @@ volatile uint32_t shares; // increase if blockhash has 32 bits of zeroes
 volatile uint32_t valids; // increased if blockhash <= target
 volatile uint32_t accepted_shares = 0; // confirmed by the pool
 volatile uint32_t rejected_shares = 0; // refused by the pool
+volatile uint64_t share_start_hashes = 0; // hash count at the last accepted share
+volatile double pool_difficulty = DEFAULT_DIFFICULTY;
 static volatile bool s_save_stats_now = false; // a block was found, do not wait to save
 
 // Track best diff
@@ -77,6 +79,8 @@ unsigned long mLastTXtoPool = millis();
 int saveIntervals[4] = {5 * 60, 15 * 60, 30 * 60, 1 * 3600};
 int saveIntervalsSize = sizeof(saveIntervals)/sizeof(saveIntervals[0]);
 int currentIntervalIndex = 0;
+
+static void restartShareProgress(void) { share_start_hashes = (uint64_t)Mhashes * 1000000ULL + hashes; }
 
 bool isPoolConnected(void) { return isMinerSuscribed; }
 
@@ -316,6 +320,7 @@ void runStratumWorker(void *name) {
       // STEP 3: Suggest pool difficulty
       tx_suggest_difficulty(client, currentPoolDifficulty);
 
+      restartShareProgress();
       isMinerSuscribed=true;
       uint32_t time_now = millis();
       mLastTXtoPool = time_now;
@@ -455,7 +460,8 @@ void runStratumWorker(void *name) {
                                         MiningJobStop(job_pool, s_submition_map);
                                       }
                                       break;
-          case MINING_SET_DIFFICULTY: parse_mining_set_difficulty(line, currentPoolDifficulty);
+          case MINING_SET_DIFFICULTY: if (parse_mining_set_difficulty(line, currentPoolDifficulty))
+                                        pool_difficulty = currentPoolDifficulty;
                                       break;
           case STRATUM_SUCCESS:
           case STRATUM_UNKNOWN:
@@ -466,6 +472,7 @@ void runStratumWorker(void *name) {
                                           break;
                                         if (parse_is_accepted(line))
                                         {
+                                          restartShareProgress();
                                           accepted_shares++;
                                           if (itt->second->diff > best_diff)
                                             best_diff = itt->second->diff;
