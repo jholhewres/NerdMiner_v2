@@ -33,6 +33,7 @@
 #include <sha/sha_dma.h>
 #include <hal/sha_hal.h>
 #include <hal/sha_ll.h>
+#include "ShaTests/hwMinerS3.h"
 
 #if defined(CONFIG_IDF_TARGET_ESP32)
 #include <sha/sha_parallel_engine.h>
@@ -256,6 +257,14 @@ void runStratumWorker(void *name) {
   uint32_t job_pool = 0xFFFFFFFF;
   uint32_t last_job_time = millis();
 
+  // Derived from the current job; reused to queue more work until the next one
+  uint32_t hw_midstate[8];
+  uint32_t diget_mid[8];
+  uint32_t bake[17];
+  #if defined(CONFIG_IDF_TARGET_ESP32)
+  uint8_t sha_buffer_swap[128];
+  #endif
+
   //Exponential backoff for pool reconnects: resume fast after a short glitch
   //(1s, 2s, 4s...) but stay gentle with the pool if it is really down (cap 15s).
   uint32_t pool_retry_delay_s = 1;
@@ -330,13 +339,6 @@ void runStratumWorker(void *name) {
         continue;
       }
     }
-
-    uint32_t hw_midstate[8];
-    uint32_t diget_mid[8];
-    uint32_t bake[17];
-    #if defined(CONFIG_IDF_TARGET_ESP32)
-    uint8_t sha_buffer_swap[128];
-    #endif
 
     //Read pending messages from pool
     while(client.connected() && client.available())
@@ -570,6 +572,13 @@ void runStratumWorker(void *name) {
       {
         if (!client.connected())
           break;
+        // Never submit a hash the software implementation does not reproduce
+        uint32_t check_hash[8];
+        if (!nerd_sha256d_baked_nonce(diget_mid, res->nonce, bake, (uint8_t*)check_hash) || memcmp(check_hash, res->hash, 32) != 0)
+        {
+          Serial.printf("Share discarded: software check failed, nonce=%08x\n", res->nonce);
+          continue;
+        }
         unsigned long sumbit_id = 0;
         tx_mining_submit(client, mWorker, mJob, res->nonce, sumbit_id);
         Serial.print("   - Current diff share: "); Serial.println(res->difficulty,12);
@@ -796,6 +805,63 @@ static inline void nerd_sha_hal_wait_idle()
     {}
 }
 
+#if defined(MINING_SHA_VALIDATE) && defined(CONFIG_IDF_TARGET_ESP32S3)
+// Mines around the nonce of Bitcoin block 125552 and compares every hit with
+// the software implementation.
+static void hwShaSelfTest()
+{
+  static const uint8_t header[80] = {
+    0x01, 0x00, 0x00, 0x00, 0x81, 0xcd, 0x02, 0xab, 0x7e, 0x56, 0x9e, 0x8b, 0xcd, 0x93, 0x17, 0xe2,
+    0xfe, 0x99, 0xf2, 0xde, 0x44, 0xd4, 0x9a, 0xb2, 0xb8, 0x85, 0x1b, 0xa4, 0xa3, 0x08, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0xe3, 0x20, 0xb6, 0xc2, 0xff, 0xfc, 0x8d, 0x75, 0x04, 0x23, 0xdb, 0x8b,
+    0x1e, 0xb9, 0x42, 0xae, 0x71, 0x0e, 0x95, 0x1e, 0xd7, 0x97, 0xf7, 0xaf, 0xfc, 0x88, 0x92, 0xb0,
+    0xf1, 0xfc, 0x12, 0x2b, 0xc7, 0xf5, 0xd7, 0x4d, 0xf2, 0xb9, 0x44, 0x1a, 0x42, 0xa1, 0x46, 0x95
+  };
+  const uint32_t range = 300000;
+  alignas(4) uint8_t block[128] = {0};
+  memcpy(block, header, sizeof(header));
+  block[80] = 0x80;
+  block[126] = 0x02;
+  block[127] = 0x80;
+
+  uint32_t hw_mid[8], sw_mid[8], bake[17], hash[8], sw_hash[8];
+  uint32_t nonce;
+  memcpy(&nonce, header + 76, 4);
+  nerd_mids(sw_mid, block);
+  nerd_sha256_bake(sw_mid, block + 64, bake);
+
+  uint32_t hw_hits = 0, sw_hits = 0, mismatches = 0;
+  bool found = false;
+  const uint32_t end = nonce + 1;
+  uint32_t n = end - range;
+
+  esp_sha_acquire_hardware();
+  sha_hal_hash_block(SHA2_256, block, 64/4, true);
+  sha_hal_read_digest(SHA2_256, hw_mid);
+  REG_WRITE(SHA_MODE_REG, SHA2_256);
+  uint32_t start_us = micros();
+  while (hwMineRangeS3(hw_mid, (const uint32_t*)(block + 64), &n, end, hash))
+  {
+    hw_hits++;
+    if (!nerd_sha256d_baked_nonce(sw_mid, n, bake, (uint8_t*)sw_hash) || memcmp(hash, sw_hash, 32) != 0)
+      mismatches++;
+    if (n == nonce && hash[7] == 0 && hash[6] == 0)
+      found = true;
+    ++n;
+  }
+  uint32_t elapsed_us = micros() - start_us;
+  esp_sha_release_hardware();
+
+  for (uint32_t i = end - range; i != end; ++i)
+    if (nerd_sha256d_baked_nonce(sw_mid, i, bake, (uint8_t*)sw_hash))
+      sw_hits++;
+
+  Serial.printf("SHA self-test %s: block 125552 %s, hits hw=%u sw=%u, mismatches=%u, %.1f KH/s\n",
+                found && !mismatches && hw_hits == sw_hits ? "OK" : "FAILED",
+                found ? "found" : "missed", hw_hits, sw_hits, mismatches, range * 1000.0 / elapsed_us);
+}
+#endif
+
 void minerWorkerHw(void * task_id)
 {
   unsigned int miner_id = (uint32_t)task_id;
@@ -805,9 +871,13 @@ void minerWorkerHw(void * task_id)
   std::shared_ptr<JobResult> result;
   uint8_t interResult[64];
   uint8_t hash[32];
-  uint8_t digest_mid[32];
-  uint8_t sha_buffer[64];
+  alignas(4) uint8_t digest_mid[32];
+  alignas(4) uint8_t sha_buffer[64];
   uint32_t wdt_counter = 0;
+
+#if defined(MINING_SHA_VALIDATE) && defined(CONFIG_IDF_TARGET_ESP32S3)
+  hwShaSelfTest();
+#endif
 
 #ifdef MINING_SHA_VALIDATE
   uint8_t doubleHash[32];
@@ -849,6 +919,35 @@ void minerWorkerHw(void * task_id)
 
       esp_sha_acquire_hardware();
       REG_WRITE(SHA_MODE_REG, SHA2_256);
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+      const uint32_t nend = job->nonce_start + job->nonce_count;
+      uint32_t n = job->nonce_start;
+      uint32_t hash_words[8];
+      while (n != nend)
+      {
+        const uint32_t chunk_end = n + min(nend - n, (uint32_t)1024);
+        while (hwMineRangeS3((const uint32_t*)digest_mid, (const uint32_t*)sha_buffer, &n, chunk_end, hash_words))
+        {
+#ifdef MINING_SHA_VALIDATE
+          if (!nerd_sha256d_baked_nonce(diget_mid, n, bake, doubleHash) || memcmp(hash_words, doubleHash, 32) != 0)
+            Serial.println("***HW sha256 esp32s3 bug detected***");
+#endif
+          double diff_hash = diff_from_target(hash_words);
+          if (diff_hash > result->difficulty && isSha256Valid(hash_words))
+          {
+            result->difficulty = diff_hash;
+            result->nonce = n;
+            memcpy(result->hash, hash_words, sizeof(hash_words));
+          }
+          ++n;
+        }
+        if (s_working_current_job_id != job_in_work)
+        {
+          result->nonce_count = n - job->nonce_start;
+          break;
+        }
+      }
+#else
       nerd_sha_ll_init_persistent_zeros();
       uint32_t nend = job->nonce_start + job->nonce_count;
       for (uint32_t n = job->nonce_start; n < nend; ++n)
@@ -902,6 +1001,7 @@ void minerWorkerHw(void * task_id)
           break;
         }
       }
+#endif
       esp_sha_release_hardware();
     } else
       vTaskDelay(2 / portTICK_PERIOD_MS);
@@ -1273,6 +1373,7 @@ void runMonitor(void *name)
       #ifdef DEBUG_MEMORY
       Serial.printf("### [Total Heap / Free heap / Min free heap]: %d / %d / %d \n", ESP.getHeapSize(), ESP.getFreeHeap(), ESP.getMinFreeHeap());
       Serial.printf("### Max stack usage: %d\n", uxTaskGetStackHighWaterMark(NULL));
+      Serial.printf("### Chip temperature: %.0f C\n", temperatureRead());
       #endif
 
       seconds_elapsed++;
