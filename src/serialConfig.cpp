@@ -71,6 +71,10 @@ static const char* applyConfig(char* text)
         if (tz < -12 || tz > 14) return "invalid tz";
         settings.Timezone = tz;
     }
+    if (!json["stats"].isNull()) {
+        if (!json["stats"].is<bool>()) return "invalid stats";
+        settings.saveStats = json["stats"].as<bool>();
+    }
     if (!copyField(json["btc"], settings.BtcWallet, sizeof(settings.BtcWallet))) return "invalid btc";
     if (!copyField(json["poolpass"], settings.PoolPassword, sizeof(settings.PoolPassword))) return "invalid poolpass";
 

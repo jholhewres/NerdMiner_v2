@@ -285,6 +285,12 @@ bool tx_suggest_difficulty(WiFiClient& client, double difficulty)
 }
 
 
+bool parse_is_accepted(const String &line)
+{
+    if (deserializeJson(doc, line)) return false;
+    return doc["error"].isNull() && doc["result"].is<bool>() && doc["result"].as<bool>();
+}
+
 unsigned long parse_extract_id(const String &line)
 {
     DeserializationError error = deserializeJson(doc, line);

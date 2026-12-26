@@ -52,6 +52,9 @@ uint64_t upTime = 0;
 
 volatile uint32_t shares; // increase if blockhash has 32 bits of zeroes
 volatile uint32_t valids; // increased if blockhash <= target
+volatile uint32_t accepted_shares = 0; // confirmed by the pool
+volatile uint32_t rejected_shares = 0; // refused by the pool
+static volatile bool s_save_stats_now = false; // a block was found, do not wait to save
 
 // Track best diff
 double best_diff = 0.0;
@@ -71,9 +74,11 @@ monitor_data mMonitor;
 static bool volatile isMinerSuscribed = false;
 unsigned long mLastTXtoPool = millis();
 
-int saveIntervals[7] = {5 * 60, 15 * 60, 30 * 60, 1 * 3600, 3 * 3600, 6 * 3600, 12 * 3600};
+int saveIntervals[4] = {5 * 60, 15 * 60, 30 * 60, 1 * 3600};
 int saveIntervalsSize = sizeof(saveIntervals)/sizeof(saveIntervals[0]);
 int currentIntervalIndex = 0;
+
+bool isPoolConnected(void) { return isMinerSuscribed; }
 
 bool checkPoolConnection(void) {
   
@@ -452,11 +457,16 @@ void runStratumWorker(void *name) {
                                       break;
           case MINING_SET_DIFFICULTY: parse_mining_set_difficulty(line, currentPoolDifficulty);
                                       break;
-          case STRATUM_SUCCESS:       {
+          case STRATUM_SUCCESS:
+          case STRATUM_UNKNOWN:
+          case STRATUM_PARSE_ERROR:   {
                                         unsigned long id = parse_extract_id(line);
                                         auto itt = s_submition_map.find(id);
-                                        if (itt != s_submition_map.end())
+                                        if (itt == s_submition_map.end())
+                                          break;
+                                        if (parse_is_accepted(line))
                                         {
+                                          accepted_shares++;
                                           if (itt->second->diff > best_diff)
                                             best_diff = itt->second->diff;
                                           if (itt->second->is32bit)
@@ -465,19 +475,14 @@ void runStratumWorker(void *name) {
                                           {
                                             Serial.println("CONGRATULATIONS! Valid block found");
                                             valids++;
+                                            s_save_stats_now = true;
                                           }
-                                          s_submition_map.erase(itt);
-                                        }
-                                      }
-                                      break;
-          case STRATUM_PARSE_ERROR:   {
-                                        unsigned long id = parse_extract_id(line);
-                                        auto itt = s_submition_map.find(id);
-                                        if (itt != s_submition_map.end())
+                                        } else
                                         {
                                           Serial.printf("Refuse submition %d\n", id);
-                                          s_submition_map.erase(itt);
+                                          rejected_shares++;
                                         }
+                                        s_submition_map.erase(itt);
                                       }
                                       break;
           default:                    Serial.println("  Parsed JSON: unknown"); break;
@@ -1259,13 +1264,18 @@ void restoreStat() {
   size_t required_size = sizeof(double);
   nvs_get_blob(stat_handle, "best_diff", &best_diff, &required_size);
   nvs_get_u32(stat_handle, "Mhashes", &Mhashes);
-  uint32_t nv_shares, nv_valids;
+  uint32_t nv_shares = 0, nv_valids = 0;
   nvs_get_u32(stat_handle, "shares", &nv_shares);
   nvs_get_u32(stat_handle, "valids", &nv_valids);
   shares = nv_shares;
   valids = nv_valids;
   nvs_get_u32(stat_handle, "templates", &templates);
   nvs_get_u64(stat_handle, "upTime", &upTime);
+  uint32_t nv_accepted = 0, nv_rejected = 0;
+  nvs_get_u32(stat_handle, "accepted", &nv_accepted);
+  nvs_get_u32(stat_handle, "rejected", &nv_rejected);
+  accepted_shares = nv_accepted;
+  rejected_shares = nv_rejected;
 
   uint32_t crc = crc32_reset();
   crc = crc32_add(crc, &best_diff, sizeof(best_diff));
@@ -1276,7 +1286,7 @@ void restoreStat() {
   crc = crc32_add(crc, &upTime, sizeof(upTime));
   crc = crc32_finish(crc);
 
-  uint32_t nv_crc;
+  uint32_t nv_crc = 0;
   nvs_get_u32(stat_handle, "crc32", &nv_crc);
   if (nv_crc != crc)
   {
@@ -1286,7 +1296,10 @@ void restoreStat() {
     valids = 0;
     templates = 0;
     upTime = 0;
+    accepted_shares = 0;
+    rejected_shares = 0;
   }
+  Serial.printf("[MONITOR] Totals restored: accepted %u, rejected %u, blocks %u\n", accepted_shares, rejected_shares, valids);
 }
 
 void saveStat() {
@@ -1310,11 +1323,14 @@ void saveStat() {
   crc = crc32_add(crc, &upTime, sizeof(upTime));
   crc = crc32_finish(crc);
   nvs_set_u32(stat_handle, "crc32", crc);
+  nvs_set_u32(stat_handle, "accepted", accepted_shares);
+  nvs_set_u32(stat_handle, "rejected", rejected_shares);
+  nvs_commit(stat_handle);
 }
 
 void resetStat() {
     Serial.printf("[MONITOR] Resetting NVS stats\n");
-    templates = hashes = Mhashes = totalKHashes = elapsedKHs = upTime = shares = valids = 0;
+    templates = hashes = Mhashes = totalKHashes = elapsedKHs = upTime = shares = valids = accepted_shares = rejected_shares = 0;
     best_diff = 0.0;
     saveStat();
 }
@@ -1377,6 +1393,12 @@ void runMonitor(void *name)
       #endif
 
       seconds_elapsed++;
+
+      if (s_save_stats_now)
+      {
+        s_save_stats_now = false;
+        saveStat();
+      }
 
       if(seconds_elapsed % (saveIntervals[currentIntervalIndex]) == 0){
         saveStat();

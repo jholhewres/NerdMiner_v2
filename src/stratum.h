@@ -69,4 +69,7 @@ bool parse_mining_set_difficulty(String line, double& difficulty);
 
 unsigned long parse_extract_id(const String &line);
 
+// True only when the pool answered "result": true to the request
+bool parse_is_accepted(const String &line);
+
 #endif // STRATUM_API_H

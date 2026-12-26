@@ -27,6 +27,7 @@ void minerWorkerHw(void * task_id);
 String printLocalTime(void);
 
 void resetStat();
+bool isPoolConnected(void);
 
 typedef struct{
   uint8_t bytearray_target[32];
